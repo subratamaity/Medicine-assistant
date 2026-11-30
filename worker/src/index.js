@@ -61,10 +61,10 @@ async function readLimitedText(response, maxBytes) {
   return text + decoder.decode();
 }
 
-async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes) {
+async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes, useCache = true) {
   const cache = caches.default;
   const cacheKey = cacheKeyFor(origin, sourceUrl);
-  const cached = await cache.match(cacheKey);
+  const cached = useCache ? await cache.match(cacheKey) : undefined;
   if (cached) return cached.text();
 
   const controller = new AbortController();
@@ -84,17 +84,19 @@ async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes) {
     clearTimeout(timeout);
   }
 
-  const cachedResponse = new Response(text, {
-    headers: {
-      'Content-Type': response.headers.get('Content-Type') ?? 'text/plain; charset=utf-8',
-      'Cache-Control': `public, max-age=${ttlSeconds}`,
-    },
-  });
-  ctx.waitUntil(
-    cache.put(cacheKey, cachedResponse).catch((error) => {
-      console.warn('Could not cache a PharmEasy source response.', error);
-    })
-  );
+  if (useCache) {
+    const cachedResponse = new Response(text, {
+      headers: {
+        'Content-Type': response.headers.get('Content-Type') ?? 'text/plain; charset=utf-8',
+        'Cache-Control': `public, max-age=${ttlSeconds}`,
+      },
+    });
+    ctx.waitUntil(
+      cache.put(cacheKey, cachedResponse).catch((error) => {
+        console.warn('Could not cache a PharmEasy source response.', error);
+      })
+    );
+  }
   return text;
 }
 
@@ -152,41 +154,38 @@ async function listProductUrls(name, origin, ctx) {
 
   const productUrls = new Set();
   const sourceErrors = [];
-  let nextIndex = 0;
-  const workers = Array.from({ length: 4 }, async () => {
-    while (nextIndex < sitemapUrls.length) {
-      const currentIndex = nextIndex++;
-      try {
-        const xml = await fetchSourceText(
-          sitemapUrls[currentIndex],
-          origin,
-          ctx,
-          12 * 60 * 60,
-          MAX_SITEMAP_BYTES
-        );
-        for (const match of xml.matchAll(/<loc>(.*?)<\/loc>/gs)) {
-          const value = match[1].trim();
-          try {
-            const url = new URL(value);
-            if (
-              url.protocol === 'https:' &&
-              url.hostname === PHARMEASY_SITEMAP_HOST &&
-              url.pathname.startsWith('/online-medicine-order/') &&
-              matchesProductSlug(name, value)
-            ) {
-              productUrls.add(url.href);
-            }
-          } catch {
-            continue;
+  for (const sitemapUrl of sitemapUrls) {
+    try {
+      const xml = await fetchSourceText(
+        sitemapUrl,
+        origin,
+        ctx,
+        12 * 60 * 60,
+        MAX_SITEMAP_BYTES,
+        false
+      );
+      for (const match of xml.matchAll(/<loc>(.*?)<\/loc>/gs)) {
+        const value = match[1].trim();
+        try {
+          const url = new URL(value);
+          if (
+            url.protocol === 'https:' &&
+            url.hostname === PHARMEASY_SITEMAP_HOST &&
+            url.pathname.startsWith('/online-medicine-order/') &&
+            matchesProductSlug(name, value)
+          ) {
+            productUrls.add(url.href);
           }
+        } catch {
+          continue;
         }
-      } catch (error) {
-        console.warn('Could not read a PharmEasy product sitemap.', error);
-        sourceErrors.push('One or more PharmEasy product indexes could not be checked.');
       }
+      if (productUrls.size > 0) break;
+    } catch (error) {
+      console.warn('Could not read a PharmEasy product sitemap.', error);
+      sourceErrors.push('One or more PharmEasy product indexes could not be checked.');
     }
-  });
-  await Promise.all(workers);
+  }
 
   const sortedUrls = [...productUrls].sort((left, right) => left.length - right.length);
   return {
