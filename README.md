@@ -24,8 +24,8 @@ sitemap. It does not use 1mg's or PharmEasy's search/API routes. For Tata 1mg,
 the Worker stores sitemap URLs and slugs, fetches only a matching public page,
 and returns structured factual fields with a source link; it does not copy
 editorial descriptions or health claims. The 1mg index is refreshed in the
-background and may take several hours to cover all sitemap shards after its
-first start. Clinical details are shown only when available from a checked
+background; its first complete pass typically takes about an hour. Clinical
+details are shown only when available from a checked
 public medicine source. RxNorm/openFDA may not list regional products. Missing
 fields are marked unavailable, not guessed. A detected name or database result
 is not a confirmed identification or medical advice. Always verify the
@@ -155,8 +155,8 @@ Set the returned Worker URL as the GitHub Actions repository variable
 Variables). The Pages workflow passes this variable into the frontend build.
 The Worker is deployed separately from the GitHub Pages app; it is not deployed
 automatically by the Pages workflow. The first complete 1mg sitemap indexing
-cycle can take several hours; subsequent scheduled cycles keep the URL index
-current.
+cycle typically takes about an hour; subsequent scheduled cycles refresh it
+daily.
 
 ### Building for Production
 

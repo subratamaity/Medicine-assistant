@@ -279,6 +279,10 @@ async function indexTata1mgSitemaps(env) {
 
   const db = env.MEDICINE_DB;
   const state = await getTata1mgSitemapQueue(db);
+  if (state.completedAt && Date.now() - state.completedAt < TATA_1MG_INDEX_MAX_AGE_MS) {
+    return;
+  }
+
   for (let count = 0; count < TATA_1MG_SHARDS_PER_CRON; count += 1) {
     const sitemapUrl = state.urls[state.nextIndex];
     const xml = await fetchSourceText(
@@ -300,6 +304,7 @@ async function indexTata1mgSitemaps(env) {
       )
       .bind('sitemap_queue', JSON.stringify(state))
       .run();
+    if (state.completedAt) break;
   }
 }
 
