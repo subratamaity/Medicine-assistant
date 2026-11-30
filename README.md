@@ -6,18 +6,28 @@
 
 - 📱 **Progressive Web App** - Works on desktop, tablet, and mobile
 - 🌍 **Multilingual Support** - English, Hindi, Bengali
-- 📸 **Camera-Based Scanning** - Scan medicine strips and packaging (Phase 2)
-- 🔍 **OCR Text Extraction** - Tesseract.js-powered OCR (Phase 2)
+- 📸 **Camera-Based Scanning** - Scan medicine strips and packaging
+- 🔍 **On-Device OCR** - PaddleOCR with a Tesseract fallback; photos are processed locally
+- 💊 **Automatic Medicine Lookup** - Matches name candidates locally, checks PharmEasy product listings through an optional Cloudflare Worker, then falls back to RxNorm/openFDA
 - 🔊 **Voice Assistance** - Text-to-speech in multiple languages (Phase 4)
 - 💾 **Offline Storage** - IndexedDB-based local medicine records (Phase 4)
 - 🎯 **Elderly-Friendly UI** - Large buttons, simple navigation, high contrast
 - 💰 **Completely Free** - No paid APIs, no subscriptions, no hidden costs
-- 🔒 **Privacy-First** - All data stored locally, no tracking
+- 🔒 **Privacy-First** - Photos/OCR stay on-device; only the detected name is sent for online lookup
 
-OCR runs on the device and currently reads English text. Scans are processed at
-higher resolution and checked against both the original and a contrast-enhanced
-image, but glare, blur, small print, and reflective foil can still cause errors.
-Always verify the medicine name and strength against the package.
+OCR runs on the device and currently focuses on English/Latin text. The first
+scan downloads OCR models, which are cached for later offline scans. Online
+lookup sends only medicine-name candidates; photos and raw OCR text are not
+uploaded or shown. When configured, the Cloudflare Worker searches the
+PharmEasy product sitemap and reads only sitemap-listed product pages. It does
+not use PharmEasy's restricted search or API routes. The Worker returns
+structured product identity facts (such as composition, manufacturer, and
+prescription status) with a source link; clinical details are shown only when
+available from a checked public medicine source. RxNorm/openFDA may not list
+regional products. Missing fields are marked unavailable, not guessed. A
+detected name or database result is not a confirmed identification or medical
+advice. Always verify the medicine name and strength against the package and
+ask a pharmacist if unsure.
 
 ## 📋 Project Structure
 
@@ -49,6 +59,7 @@ Medicine-Assistant/
 │   └── icons/                     # App icons
 ├── index.html                     # HTML entry point
 ├── vite.config.ts                 # Vite configuration
+├── worker/                        # Optional Cloudflare medicine lookup backend
 ├── tsconfig.json                  # TypeScript config
 ├── tailwind.config.js             # Tailwind CSS config
 └── package.json
@@ -95,6 +106,44 @@ The application will:
 - Start on `http://localhost:5173`
 - Automatically open in your default browser
 - Hot-reload when you save files
+
+### Optional PharmEasy Lookup Worker
+
+The static GitHub Pages app cannot read pharmacy pages directly because of
+browser CORS restrictions. The optional Worker performs a best-effort lookup
+against PharmEasy's published prescription-medicine sitemap, follows only
+product URLs listed there, and caches sitemap and product responses. It does
+not call PharmEasy's restricted `/search` or `/api` routes. Lookup coverage is
+not guaranteed, and the first uncached lookup may take longer.
+
+For local development, start the Worker in one terminal:
+
+```bash
+npm run worker:dev
+```
+
+In another terminal, create `.env.local` in the project root:
+
+```dotenv
+VITE_MEDICINE_LOOKUP_API=http://127.0.0.1:8787
+```
+
+Then start the app with `npm run dev`. The Worker allows localhost and the
+project's GitHub Pages origin by default; update
+`worker/wrangler.toml` if you use a different app origin.
+
+To deploy the Worker to your own Cloudflare account, authenticate with
+`npx wrangler login` and run:
+
+```bash
+npm run worker:deploy
+```
+
+Set the returned Worker URL as the GitHub Actions repository variable
+`VITE_MEDICINE_LOOKUP_API` (Settings → Secrets and variables → Actions →
+Variables). The Pages workflow passes this variable into the frontend build.
+The Worker is deployed separately from the GitHub Pages app; it is not deployed
+automatically by the Pages workflow.
 
 ### Building for Production
 
@@ -179,10 +228,11 @@ Press `F12` to open DevTools, then:
 - **Tailwind CSS** - 7KB of utility classes
 - **PostCSS** - CSS processing
 
-### Planned for Future Phases
-- **Tesseract.js** - Client-side OCR (Phase 2)
-- **IndexedDB** - Local storage (Phase 4)
-- **Web Speech API** - Text-to-speech (Phase 4)
+### Browser APIs and OCR
+- **PaddleOCR** - On-device OCR; model assets are copied from installed dependencies during dev/build
+- **Tesseract.js** - On-device fallback OCR
+- **IndexedDB** - Local storage for saved medicines
+- **Web Speech API** - Text-to-speech
 
 ## 📊 Free Services Verification
 
@@ -193,7 +243,7 @@ Press `F12` to open DevTools, then:
 | Vite | ✅ Yes | Build tool | Webpack, Parcel |
 | React | ✅ Yes | UI framework | Vue, Angular |
 | Tailwind | ✅ Yes | CSS | Bootstrap |
-| Tesseract.js | ✅ Yes | OCR | paddle-js |
+| PaddleOCR / Tesseract.js | ✅ Yes | On-device OCR | - |
 | Cloudflare Pages | ✅ Yes (Free tier) | Hosting | Vercel, Netlify |
 | GitHub | ✅ Yes (Public) | Repository | GitLab, Gitea |
 | Browser APIs | ✅ Yes | Camera, Storage, TTS | - |
@@ -208,11 +258,13 @@ Press `F12` to open DevTools, then:
 - Language selector
 - Responsive design
 
-### ✅ Phase 2: Medicine Scanner (done)
+### ✅ Phase 2: Medicine Scanner (in progress)
 - Live camera capture (`getUserMedia`) and image upload
-- Tesseract.js OCR running in the browser (English text)
-- Editable extracted text for user confirmation
-- Tesseract's worker, core and English language data are hosted locally in `public/tesseract` (about 15 MB), so scanning needs no CDN or internet. If you upgrade `tesseract.js`, re-copy `worker.min.js` and the `tesseract-core*-lstm.wasm.js` files from `node_modules`.
+- On-device PaddleOCR with Tesseract fallback, grayscale/contrast processing, denoising, sharpening, and multiple OCR passes
+- OCR remains internal; fuzzy candidate extraction and local matching run automatically, followed by public RxNorm/openFDA lookup when needed
+- Successful online records are cached locally for 30 days; photos and OCR text are never cached by the lookup service
+- Online lookup requires internet; only the detected name is sent, never the photo
+- Product coverage is not comprehensive and OCR-derived names must be verified
 
 ### ✅ Phase 3: Catalogue & Medicine Matching (done)
 - Demo catalogue of 7 common medicines in `src/data/medicineCatalogue.ts` (English, Hindi, Bengali; no dosage instructions)
@@ -231,7 +283,7 @@ Press `F12` to open DevTools, then:
 
 ### ✅ Phase 5: PWA Conversion (done)
 - Vite PWA generates a service worker and web app manifest for production builds
-- The app shell and locally hosted Tesseract worker, OCR core, and English language data are precached, enabling OCR offline after an initial online load
+- The app shell is precached; OCR models and WASM assets are cached after first use, enabling later offline scans
 - Offline-ready, install, and update notices are integrated into the interface
 - The `Scan Medicine` manifest shortcut opens the scanner
 - Install behavior still needs verification on target browsers and devices
@@ -270,9 +322,9 @@ For issues, questions, or feedback:
 
 ## 🎯 Next Steps
 
-1. **Verify Phase 1 works** - Run `npm run dev` and test manually
-2. **Commit to Git** - Save your progress
-3. **Proceed to Phase 2** - Start implementing camera scanning
+1. Verify medicine name extraction against clear and difficult package photos
+2. Expand online medicine sources, especially for regional and combination products
+3. Have all medicine information and translations reviewed by qualified professionals
 
 ---
 

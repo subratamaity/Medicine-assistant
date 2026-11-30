@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Language, i18nService } from '../../i18n/i18nService';
 import { recognizeText } from '../../services/ocrService';
 import { findMatches } from '../../services/medicineService';
+import {
+  extractMedicineCandidates,
+  type MedicineNameCandidate,
+} from '../../services/medicineNameService';
+import {
+  lookupOnlineMedicine,
+  type OnlineMedicineData,
+} from '../../services/onlineMedicineService';
 import type { MedicineMatch } from '../../types/medicine';
-import { MatchList } from '../Results/MatchList';
-import { MedicineInfo } from '../Results/MedicineInfo';
+import { MedicineDetails, type MedicineDetailsData } from '../Results/MedicineDetails';
 import { SaveControls } from '../Results/SaveControls';
 import { PageHeader } from '../Layout/PageHeader';
 import { CameraCapture } from './CameraCapture';
@@ -14,82 +21,258 @@ interface ScannerProps {
   onBack: () => void;
 }
 
-type Stage = 'choose' | 'camera' | 'processing' | 'result' | 'matches' | 'info';
+type Stage = 'choose' | 'camera' | 'processing' | 'result';
+type LookupStatus = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
+
+interface CandidateLookup {
+  candidate: MedicineNameCandidate;
+  data: OnlineMedicineData;
+}
+
+function hasOnlineRecord(data: OnlineMedicineData): boolean {
+  return data.pharmacy !== undefined || data.rxNorm.length > 0 || data.label !== undefined;
+}
+
+function localMedicineDetails(match: MedicineMatch, language: Language): MedicineDetailsData {
+  const medicine = match.medicine;
+  return {
+    composition: `${medicine.name} ${medicine.strengthValue} ${medicine.strengthUnit}`,
+    uses: medicine.uses[language],
+    warnings: medicine.safety[language].join('\n'),
+    manufacturer: medicine.manufacturer,
+    demoData: true,
+  };
+}
+
+function firstValue(values?: string[]): string | undefined {
+  return values?.find((value) => value.trim())?.trim().slice(0, 2400);
+}
+
+function onlineMedicineDetails(
+  lookup: CandidateLookup
+): MedicineDetailsData {
+  const { data } = lookup;
+  const label = data.label;
+  const pharmacy = data.pharmacy;
+  const productTypes = label?.openfda?.product_type ?? [];
+  const productType = productTypes.map((value) => value.toUpperCase()).join(' ');
+  const prescriptionStatus =
+    pharmacy?.prescriptionStatus ??
+    (productType.includes('PRESCRIPTION')
+      ? 'Rx'
+      : productType.includes('OTC')
+        ? 'OTC'
+        : undefined);
+  const sources = [
+    pharmacy && { name: 'PharmEasy', url: pharmacy.sourceUrl },
+    label && {
+      name: 'openFDA',
+      url: `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name.exact:"${lookup.candidate.name}" OR openfda.generic_name.exact:"${lookup.candidate.name}"`)}&limit=1`,
+    },
+    data.rxNorm[0] && {
+      name: 'RxNorm',
+      url: `https://rxnav.nlm.nih.gov/REST/rxcui/${encodeURIComponent(data.rxNorm[0].rxcui)}/properties.json`,
+    },
+  ].filter((source): source is { name: string; url: string } => Boolean(source));
+
+  return {
+    composition:
+      pharmacy?.composition ??
+      firstValue(label?.active_ingredient) ??
+      firstValue(label?.openfda?.generic_name) ??
+      data.rxNorm[0]?.name,
+    uses: firstValue(label?.indications_and_usage),
+    dosage: firstValue(label?.dosage_and_administration),
+    sideEffects: firstValue(label?.adverse_reactions),
+    warnings: [
+      firstValue(label?.warnings) ?? firstValue(label?.warnings_and_cautions),
+      firstValue(label?.precautions),
+      firstValue(label?.contraindications),
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    storage: firstValue(label?.storage_and_handling),
+    manufacturer:
+      pharmacy?.manufacturer ?? firstValue(label?.openfda?.manufacturer_name),
+    prescriptionStatus,
+    sources,
+    demoData: false,
+  };
+}
 
 export function Scanner({ language, onBack }: ScannerProps) {
   const t = i18nService.getTranslation(language);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const lookupRequestRef = useRef(0);
 
   const [stage, setStage] = useState<Stage>('choose');
-  const [matches, setMatches] = useState<MedicineMatch[]>([]);
-  const [selected, setSelected] = useState<MedicineMatch | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBlob, setImageBlob] = useState<Blob | null>(null);
   const [progress, setProgress] = useState(0);
-  const [text, setText] = useState('');
-  const [confidence, setConfidence] = useState(0);
+  const [candidates, setCandidates] = useState<MedicineNameCandidate[]>([]);
+  const [selectedMatch, setSelectedMatch] = useState<MedicineMatch | null>(null);
+  const [selectedOnline, setSelectedOnline] = useState<CandidateLookup | null>(null);
+  const [lookupStatus, setLookupStatus] = useState<LookupStatus>('idle');
+  const [lookupError, setLookupError] = useState('');
   const [failed, setFailed] = useState(false);
-  const [errorDetail, setErrorDetail] = useState('');
 
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
+  const searchOnlineCandidates = (medicineCandidates: MedicineNameCandidate[]) => {
+    const requestId = ++lookupRequestRef.current;
+    const queryCandidates = medicineCandidates.slice(0, 5);
+    const pharmacyCandidate =
+      queryCandidates.find(({ kind }) => kind === 'brand' || kind === 'combination') ??
+      queryCandidates[0];
+    setLookupStatus('loading');
+    setSelectedOnline(null);
+    setLookupError('');
+
+    void Promise.allSettled(
+      queryCandidates.map(async (candidate) => ({
+        candidate,
+        data: await lookupOnlineMedicine(
+          candidate.name,
+          candidate === pharmacyCandidate
+        ),
+      }))
+    ).then((results) => {
+      if (requestId !== lookupRequestRef.current) return;
+      const fulfilled = results
+        .filter(
+          (result): result is PromiseFulfilledResult<CandidateLookup> =>
+            result.status === 'fulfilled'
+        )
+        .map((result) => result.value);
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected'
+      );
+      const sourceErrors = fulfilled.flatMap(({ data }) => data.sourceErrors);
+      const lookupErrors = [
+        ...sourceErrors,
+        ...rejected.map((result) =>
+          result.reason instanceof Error ? result.reason.message : String(result.reason)
+        ),
+      ];
+      const specificCandidate = queryCandidates.find(
+        ({ kind }) => kind === 'brand' || kind === 'combination'
+      );
+      const bestMatch = specificCandidate
+        ? fulfilled.find(
+            ({ candidate, data }) =>
+              candidate.name === specificCandidate.name && hasOnlineRecord(data)
+          )
+        : fulfilled.find(({ data }) => hasOnlineRecord(data));
+
+      if (bestMatch) {
+        setSelectedOnline(bestMatch);
+        setLookupError(lookupErrors.join(' '));
+        setLookupStatus('found');
+      } else if (lookupErrors.length > 0) {
+        setLookupError(lookupErrors.join(' ') || t.onlineLookupError);
+        setLookupStatus('error');
+      } else {
+        setLookupStatus('not-found');
+      }
+    });
+  };
 
   const processImage = async (image: Blob) => {
+    lookupRequestRef.current++;
     setImageBlob(image);
-    setPreviewUrl(URL.createObjectURL(image));
     setProgress(0);
+    setCandidates([]);
+    setSelectedMatch(null);
+    setSelectedOnline(null);
+    setLookupStatus('idle');
     setFailed(false);
     setStage('processing');
 
     try {
       const result = await recognizeText(image, setProgress);
-      setText(result.text);
-      setConfidence(result.confidence);
-    } catch (err) {
-      console.error('OCR failed:', err);
-      setErrorDetail(err instanceof Error ? err.message : String(err));
+      const ocrTexts = [result.text, ...result.alternatives];
+      const medicineCandidates = extractMedicineCandidates(ocrTexts).slice(0, 5);
+      setCandidates(medicineCandidates);
+
+      const brandCandidate = medicineCandidates.find(({ kind }) => kind === 'brand');
+      const ingredientCount = medicineCandidates.filter(
+        ({ kind }) => kind === 'ingredient'
+      ).length;
+      const fullTextMatches = findMatches(ocrTexts.join('\n'));
+      const brandAliasMatch = brandCandidate
+        ? findMatches(brandCandidate.name)[0]
+        : undefined;
+      const localMatch = brandCandidate
+        ? fullTextMatches.find(
+            ({ medicine, confidence, strengthStatus }) =>
+              medicine.id === brandAliasMatch?.medicine.id &&
+              confidence === 'high' &&
+              strengthStatus === 'match'
+          ) ?? null
+        : ingredientCount <= 1
+          ? fullTextMatches.find(
+              ({ confidence, strengthStatus }) =>
+                confidence === 'high' && strengthStatus === 'match'
+            ) ?? null
+          : null;
+
+      if (localMatch) {
+        setSelectedMatch(localMatch);
+        setLookupStatus('found');
+      } else if (medicineCandidates.length > 0) {
+        searchOnlineCandidates(medicineCandidates);
+      } else {
+        setLookupStatus('not-found');
+      }
+    } catch (error) {
+      console.error('OCR failed:', error);
       setFailed(true);
-      setText('');
+      setLookupStatus('error');
     }
+
     setStage('result');
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) processImage(file);
-  };
-
-  const handleFindMedicine = () => {
-    setMatches(findMatches(text));
-    setStage('matches');
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) void processImage(file);
   };
 
   const reset = () => {
-    setPreviewUrl(null);
+    lookupRequestRef.current++;
     setImageBlob(null);
-    setText('');
-    setMatches([]);
-    setSelected(null);
+    setCandidates([]);
+    setSelectedMatch(null);
+    setSelectedOnline(null);
+    setLookupStatus('idle');
+    setLookupError('');
     setFailed(false);
-    setErrorDetail('');
     setStage('choose');
   };
 
   const bigButton =
-    'w-full px-8 py-6 rounded-lg text-white text-2xl font-bold shadow-lg focus:outline-none focus:ring-4 focus:ring-medical-500 focus:ring-offset-2';
+    'w-full rounded-lg px-8 py-6 text-2xl font-bold text-white shadow-lg focus:outline-none focus:ring-4 focus:ring-medical-500 focus:ring-offset-2';
+  const primaryCandidate = candidates[0];
+  const localDetails = selectedMatch
+    ? localMedicineDetails(selectedMatch, language)
+    : null;
+  const onlineDetails =
+    selectedOnline && selectedOnline.data
+      ? onlineMedicineDetails(selectedOnline)
+      : null;
+  const candidateName = selectedMatch
+    ? candidates[0]?.name ?? selectedMatch.medicine.name
+    : selectedOnline?.candidate.name ?? primaryCandidate?.name;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-medical-50 to-white flex flex-col">
+    <div className="flex min-h-screen flex-col bg-gradient-to-b from-medical-50 to-white">
       <PageHeader title={t.scanMedicine} backLabel={t.back} onBack={onBack} />
 
-      <main className="flex-1 max-w-2xl mx-auto w-full px-6 py-8 space-y-6">
+      <main className="mx-auto w-full max-w-2xl flex-1 space-y-6 px-6 py-8">
         {stage === 'choose' && (
           <>
-            <p className="text-xl text-gray-700 text-center">{t.scanHint}</p>
+            <p className="text-center text-xl text-gray-700">{t.scanHint}</p>
+            <p className="rounded border-2 border-blue-200 bg-blue-50 p-3 text-base text-blue-900">
+              {t.localOcrDownloadNote}
+            </p>
             <button
               onClick={() => setStage('camera')}
               className={`${bigButton} bg-medical-700 hover:bg-medical-800`}
@@ -126,15 +309,12 @@ export function Scanner({ language, onBack }: ScannerProps) {
 
         {stage === 'processing' && (
           <div className="space-y-4 text-center" role="status" aria-live="polite">
-            {previewUrl && (
-              <img src={previewUrl} alt="" className="w-full rounded-lg shadow-md" />
-            )}
             <p className="text-2xl font-semibold text-gray-800">
               {t.reading} {progress}%
             </p>
-            <div className="w-full bg-gray-200 rounded-full h-4">
+            <div className="h-4 w-full rounded-full bg-gray-200">
               <div
-                className="bg-medical-700 h-4 rounded-full transition-all"
+                className="h-4 rounded-full bg-medical-700 transition-all"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -143,51 +323,83 @@ export function Scanner({ language, onBack }: ScannerProps) {
         )}
 
         {stage === 'result' && (
-          <div className="space-y-4">
-            {previewUrl && (
-              <img src={previewUrl} alt="" className="w-full rounded-lg shadow-md" />
-            )}
-
+          <div className="space-y-5" aria-live="polite">
             {failed ? (
-              <div className="bg-red-50 border-2 border-red-300 rounded-lg p-4 text-xl text-red-900">
-                {t.ocrError}
-                {errorDetail && (
-                  <p className="mt-2 text-sm font-mono break-words">{errorDetail}</p>
-                )}
-              </div>
-            ) : (
+              <p className="rounded-lg border-2 border-yellow-300 bg-yellow-50 p-4 text-xl text-yellow-900">
+                {t.noMedicineDetected}
+              </p>
+            ) : selectedMatch && localDetails ? (
               <>
-                <label htmlFor="ocr-text" className="block text-2xl font-semibold text-gray-800">
-                  {t.extractedText}
-                </label>
-                <p className="text-lg text-gray-600">{t.checkTextHint}</p>
-                <textarea
-                  id="ocr-text"
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  rows={8}
-                  className="w-full p-4 text-xl rounded-lg border-2 border-medical-700 focus:outline-none focus:ring-4 focus:ring-medical-500"
+                <MedicineDetails
+                  t={t}
+                  name={candidateName ?? selectedMatch.medicine.name}
+                  data={localDetails}
                 />
-                {text === '' && (
-                  <p className="text-lg text-yellow-900 bg-yellow-50 border-2 border-yellow-300 rounded-lg p-3">
-                    {t.noTextFound}
-                  </p>
-                )}
-                {text !== '' && confidence < 60 && (
-                  <p className="text-lg text-yellow-900 bg-yellow-50 border-2 border-yellow-300 rounded-lg p-3">
-                    {t.lowConfidence}
-                  </p>
+                {imageBlob && (
+                  <SaveControls t={t} match={selectedMatch} photo={imageBlob} />
                 )}
               </>
-            )}
-
-            {!failed && text.trim() !== '' && (
-              <button
-                onClick={handleFindMedicine}
-                className={`${bigButton} bg-green-700 hover:bg-green-800`}
-              >
-                🔍 {t.findMedicine}
-              </button>
+            ) : candidateName ? (
+              <>
+                {lookupStatus === 'found' && selectedOnline && onlineDetails ? (
+                  <>
+                    {lookupError && (
+                      <p className="rounded border-2 border-yellow-300 bg-yellow-50 p-3 text-yellow-900">
+                        {t.onlineSourceWarning} {lookupError}
+                      </p>
+                    )}
+                    <MedicineDetails
+                      t={t}
+                      name={selectedOnline.data.pharmacy?.name ?? candidateName}
+                      data={onlineDetails}
+                      warning={t.productMatchWarning}
+                    />
+                  </>
+                ) : (
+                  <section className="space-y-4 rounded-lg border-2 border-medical-700 bg-white p-5">
+                    <div>
+                      <p className="text-sm font-semibold uppercase tracking-wide text-medical-700">
+                        {t.possibleMedicineName}
+                      </p>
+                      <h2 className="text-3xl font-bold text-gray-900">{candidateName}</h2>
+                    </div>
+                    {lookupStatus === 'loading' && (
+                      <p className="text-lg text-gray-700">{t.searchingOnline}</p>
+                    )}
+                    {lookupStatus === 'not-found' && (
+                      <p className="text-lg text-yellow-900">{t.onlineRecordNotFound}</p>
+                    )}
+                    {lookupStatus === 'error' && (
+                      <p className="text-lg text-red-900">
+                        {t.onlineLookupError} {lookupError}
+                      </p>
+                    )}
+                    <p className="text-sm text-gray-600">{t.onlineLookupPrivacy}</p>
+                    <div className="flex flex-wrap gap-4">
+                      <a
+                        className="text-blue-800 underline"
+                        href={`https://rxnav.nlm.nih.gov/REST/drugs.json?name=${encodeURIComponent(candidateName)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t.searchRxNorm}
+                      </a>
+                      <a
+                        className="text-blue-800 underline"
+                        href={`https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.brand_name.exact:"${candidateName}" OR openfda.generic_name.exact:"${candidateName}"`)}&limit=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t.searchOpenFda}
+                      </a>
+                    </div>
+                  </section>
+                )}
+              </>
+            ) : (
+              <p className="rounded-lg border-2 border-yellow-300 bg-yellow-50 p-4 text-xl text-yellow-900">
+                {t.noMedicineDetected}
+              </p>
             )}
 
             <button
@@ -197,48 +409,6 @@ export function Scanner({ language, onBack }: ScannerProps) {
               🔄 {t.scanAgain}
             </button>
           </div>
-        )}
-
-        {stage === 'matches' && (
-          <div className="space-y-4">
-            <MatchList
-              t={t}
-              language={language}
-              matches={matches}
-              onSelect={(m) => {
-                setSelected(m);
-                setStage('info');
-              }}
-              onScanAgain={reset}
-            />
-            <button
-              onClick={() => setStage('result')}
-              className="w-full px-8 py-4 rounded-lg border-2 border-medical-700 text-medical-700 text-xl font-bold focus:outline-none focus:ring-4 focus:ring-medical-500"
-            >
-              ✏️ {t.extractedText}
-            </button>
-          </div>
-        )}
-
-        {stage === 'info' && selected && (
-          <MedicineInfo
-            t={t}
-            language={language}
-            medicine={selected.medicine}
-            warning={
-              selected.strengthStatus === 'different'
-                ? t.strengthDiffers
-                    .replace('{found}', selected.detectedStrengths.join(', '))
-                    .replace(
-                      '{expected}',
-                      `${selected.medicine.strengthValue} ${selected.medicine.strengthUnit}`
-                    )
-                : undefined
-            }
-            actions={<SaveControls t={t} match={selected} photo={imageBlob} />}
-            backLabel={t.backToResults}
-            onBack={() => setStage('matches')}
-          />
         )}
       </main>
     </div>

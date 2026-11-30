@@ -33,6 +33,7 @@ jobs:
       - name: Build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_MEDICINE_LOOKUP_API: ${{ vars.VITE_MEDICINE_LOOKUP_API }}
         run: npm run build
 
       - name: Configure Pages

@@ -1,8 +1,10 @@
 node_modules/
 dist/
+public/ocr-models/
 .DS_Store
 *.local
 .env
 .env.local
 .env.*.local
 *.log
+.wrangler/
