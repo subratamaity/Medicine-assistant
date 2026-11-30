@@ -152,7 +152,12 @@ function isTata1mgProductUrl(value) {
 function extractTata1mgSitemapUrls(xml) {
   return [...xml.matchAll(/<loc>(.*?)<\/loc>/gs)]
     .map((match) => match[1].trim().replace(/&amp;/g, '&'))
-    .filter(isTata1mgSitemap);
+    .filter(isTata1mgSitemap)
+    .sort(
+      (left, right) =>
+        Number(new URL(right).pathname.startsWith('/sitemap_otc_')) -
+        Number(new URL(left).pathname.startsWith('/sitemap_otc_'))
+    );
 }
 
 function extractTata1mgProductUrls(xml) {
@@ -206,6 +211,7 @@ async function getTata1mgSitemapQueue(db) {
 
   if (
     state &&
+    state.version === 2 &&
     Array.isArray(state.urls) &&
     state.urls.length > 0 &&
     state.urls.every(isTata1mgSitemap) &&
@@ -232,7 +238,7 @@ async function getTata1mgSitemapQueue(db) {
     throw new Error('Tata 1mg sitemap index was empty or exceeded the lookup limit.');
   }
 
-  const nextState = { urls: sitemapUrls, nextIndex: 0, fetchedAt: Date.now() };
+  const nextState = { version: 2, urls: sitemapUrls, nextIndex: 0, fetchedAt: Date.now() };
   await db
     .prepare(
       'INSERT INTO one_mg_index_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
@@ -332,6 +338,27 @@ function structuredOrganization(value) {
   return decodeJsonText(value?.legalName ?? value?.name);
 }
 
+function tata1mgComposition(product) {
+  const activeIngredient = structuredName(product.activeIngredient);
+  if (activeIngredient) return activeIngredient;
+
+  const description = typeof product.description === 'string' ? product.description : '';
+  const section = description.match(
+    /<(?:b|strong)\b[^>]*>\s*(?:key ingredients|composition)\s*:\s*<\/(?:b|strong)>([\s\S]*?)(?=<(?:b|strong)\b[^>]*>\s*(?:key benefits|product specifications|dosage|directions for use|safety information|quick tips|faqs?)\s*:|$)/i
+  );
+  if (!section) return undefined;
+
+  const composition = section[1]
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  return composition || undefined;
+}
+
 function parseTata1mgProductPage(html, sourceUrl) {
   const scripts = html.matchAll(
     /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
@@ -365,7 +392,7 @@ function parseTata1mgProductPage(html, sourceUrl) {
 
       return {
         name,
-        composition: structuredName(product.activeIngredient),
+        composition: tata1mgComposition(product),
         manufacturer: marketer,
         brand,
         dosageForm: structuredName(product.dosageForm),

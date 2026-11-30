@@ -102,6 +102,7 @@ export const en = {
   searchingOnline: 'Checking online medicine sources...',
   onlineRecordNotFound: 'No exact record was found in the checked online sources. This product may not be listed; verify the package or ask a pharmacist.',
   onlineLookupError: 'The online lookup could not be completed:',
+  tata1mgIndexWarming: 'The Tata 1mg catalogue is still syncing, so its result may not be available yet. Please try again later.',
   rxNormRecords: 'RxNorm search results',
   fdaLabel: 'FDA label information',
   openFdaSource: 'View source on openFDA',

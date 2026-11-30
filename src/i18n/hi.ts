@@ -104,6 +104,7 @@ export const hi: Translations = {
   searchingOnline: 'ऑनलाइन दवा स्रोतों में खोजा जा रहा है...',
   onlineRecordNotFound: 'RxNorm या FDA लेबल में कोई सटीक रिकॉर्ड नहीं मिला। यह उत्पाद इन अमेरिकी डेटाबेस में न हो सकता है; पैक जाँचें या फार्मासिस्ट से पूछें।',
   onlineLookupError: 'ऑनलाइन खोज पूरी नहीं हो सकी:',
+  tata1mgIndexWarming: 'Tata 1mg की सूची अभी सिंक हो रही है, इसलिए इसका परिणाम अभी उपलब्ध न हो। कृपया बाद में फिर प्रयास करें।',
   rxNormRecords: 'RxNorm खोज परिणाम',
   fdaLabel: 'FDA लेबल की जानकारी',
   openFdaSource: 'openFDA पर स्रोत देखें',

@@ -104,6 +104,7 @@ export const bn: Translations = {
   searchingOnline: 'অনলাইন ওষুধের তথ্যসূত্র খোঁজা হচ্ছে...',
   onlineRecordNotFound: 'RxNorm বা FDA লেবেলে কোনো সঠিক রেকর্ড পাওয়া যায়নি। এই পণ্যটি এই মার্কিন ডেটাবেসে নাও থাকতে পারে; প্যাকেট যাচাই করুন বা ফার্মাসিস্টকে জিজ্ঞাসা করুন।',
   onlineLookupError: 'অনলাইন অনুসন্ধান সম্পূর্ণ করা যায়নি:',
+  tata1mgIndexWarming: 'Tata 1mg-এর তালিকা এখনও সিঙ্ক হচ্ছে, তাই এর ফলাফল এখনই নাও পাওয়া যেতে পারে। পরে আবার চেষ্টা করুন।',
   rxNormRecords: 'RxNorm অনুসন্ধানের ফলাফল',
   fdaLabel: 'FDA লেবেলের তথ্য',
   openFdaSource: 'openFDA-তে উৎস দেখুন',

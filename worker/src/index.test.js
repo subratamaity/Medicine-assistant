@@ -16,8 +16,8 @@ test('only accepts 1mg drug and OTC sitemap shards', () => {
   `;
 
   assert.deepEqual(extractTata1mgSitemapUrls(xml), [
-    'https://www.1mg.com/sitemap_drugs_1.xml',
     'https://www.1mg.com/sitemap_otc_2.xml',
+    'https://www.1mg.com/sitemap_drugs_1.xml',
   ]);
 });
 
@@ -92,5 +92,22 @@ test('parses OTC product identity without copying its description', () => {
   assert.equal(product.manufacturer, 'Example Laboratories');
   assert.equal(product.prescriptionStatus, 'OTC');
   assert.equal(product.composition, undefined);
+  assert.equal('description' in product, false);
+});
+
+test('extracts only the factual ingredient list from an OTC description', () => {
+  const html = `<script type="application/ld+json">${JSON.stringify({
+    '@type': 'Product',
+    name: 'Folcovit Distab',
+    description:
+      '<b>Key Ingredients:</b> Lactoferrin 10 mg, Folic acid 1.5 mg <b>Key Benefits:</b> Editorial claims must not be copied. <b>Dosage:</b> Ignore dosage.',
+  })}</script>`;
+
+  const product = parseTata1mgProductPage(
+    html,
+    'https://www.1mg.com/otc/folcovit-distab-otc551048'
+  );
+
+  assert.equal(product.composition, 'Lactoferrin 10 mg, Folic acid 1.5 mg');
   assert.equal('description' in product, false);
 });

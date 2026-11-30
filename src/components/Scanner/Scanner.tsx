@@ -22,7 +22,7 @@ interface ScannerProps {
 }
 
 type Stage = 'choose' | 'camera' | 'processing' | 'result';
-type LookupStatus = 'idle' | 'loading' | 'found' | 'not-found' | 'error';
+type LookupStatus = 'idle' | 'loading' | 'found' | 'not-found' | 'warming' | 'error';
 
 interface CandidateLookup {
   candidate: MedicineNameCandidate;
@@ -181,6 +181,16 @@ export function Scanner({ language, onBack }: ScannerProps) {
         setSelectedOnline(bestMatch);
         setLookupError(lookupErrors.join(' '));
         setLookupStatus('found');
+      } else if (
+        lookupErrors.some((error) => error.includes('sitemap index is still being populated'))
+      ) {
+        const otherErrors = lookupErrors.filter(
+          (error) => !error.includes('sitemap index is still being populated')
+        );
+        const warningParts = [t.tata1mgIndexWarming];
+        if (otherErrors.length) warningParts.push(t.onlineSourceWarning, ...otherErrors);
+        setLookupError(warningParts.join(' '));
+        setLookupStatus('warming');
       } else if (lookupErrors.length > 0) {
         setLookupError(lookupErrors.join(' ') || t.onlineLookupError);
         setLookupStatus('error');
@@ -388,6 +398,11 @@ export function Scanner({ language, onBack }: ScannerProps) {
                     )}
                     {lookupStatus === 'not-found' && (
                       <p className="text-lg text-yellow-900">{t.onlineRecordNotFound}</p>
+                    )}
+                    {lookupStatus === 'warming' && (
+                      <p className="rounded border-2 border-yellow-300 bg-yellow-50 p-3 text-yellow-900">
+                        {lookupError}
+                      </p>
                     )}
                     {lookupStatus === 'error' && (
                       <p className="text-lg text-red-900">
