@@ -8,7 +8,7 @@
 - 🌍 **Multilingual Support** - English, Hindi, Bengali
 - 📸 **Camera-Based Scanning** - Scan medicine strips and packaging
 - 🔍 **On-Device OCR** - PaddleOCR with a Tesseract fallback; photos are processed locally
-- 💊 **Automatic Medicine Lookup** - Matches name candidates locally, checks PharmEasy product listings through an optional Cloudflare Worker, then falls back to RxNorm/openFDA
+- 💊 **Automatic Medicine Lookup** - Matches name candidates locally, checks Tata 1mg and PharmEasy product listings through an optional Cloudflare Worker, then falls back to RxNorm/openFDA
 - 🔊 **Voice Assistance** - Text-to-speech in multiple languages (Phase 4)
 - 💾 **Offline Storage** - IndexedDB-based local medicine records (Phase 4)
 - 🎯 **Elderly-Friendly UI** - Large buttons, simple navigation, high contrast
@@ -18,16 +18,18 @@
 OCR runs on the device and currently focuses on English/Latin text. The first
 scan downloads OCR models, which are cached for later offline scans. Online
 lookup sends only medicine-name candidates; photos and raw OCR text are not
-uploaded or shown. When configured, the Cloudflare Worker searches the
-PharmEasy product sitemap and reads only sitemap-listed product pages. It does
-not use PharmEasy's restricted search or API routes. The Worker returns
-structured product identity facts (such as composition, manufacturer, and
-prescription status) with a source link; clinical details are shown only when
-available from a checked public medicine source. RxNorm/openFDA may not list
-regional products. Missing fields are marked unavailable, not guessed. A
-detected name or database result is not a confirmed identification or medical
-advice. Always verify the medicine name and strength against the package and
-ask a pharmacist if unsure.
+uploaded or shown. When configured, the Cloudflare Worker indexes product URLs
+from Tata 1mg's public drug/OTC sitemap shards and PharmEasy's prescription
+sitemap. It does not use 1mg's or PharmEasy's search/API routes. For Tata 1mg,
+the Worker stores sitemap URLs and slugs, fetches only a matching public page,
+and returns structured factual fields with a source link; it does not copy
+editorial descriptions or health claims. The 1mg index is refreshed in the
+background and may take several hours to cover all sitemap shards after its
+first start. Clinical details are shown only when available from a checked
+public medicine source. RxNorm/openFDA may not list regional products. Missing
+fields are marked unavailable, not guessed. A detected name or database result
+is not a confirmed identification or medical advice. Always verify the
+medicine name and strength against the package and ask a pharmacist if unsure.
 
 ## 📋 Project Structure
 
@@ -107,14 +109,18 @@ The application will:
 - Automatically open in your default browser
 - Hot-reload when you save files
 
-### Optional PharmEasy Lookup Worker
+### Optional Pharmacy Lookup Worker
 
 The static GitHub Pages app cannot read pharmacy pages directly because of
-browser CORS restrictions. The optional Worker performs a best-effort lookup
-against PharmEasy's published prescription-medicine sitemap, follows only
-product URLs listed there, and caches sitemap and product responses. It does
-not call PharmEasy's restricted `/search` or `/api` routes. Lookup coverage is
-not guaranteed, and the first uncached lookup may take longer.
+browser CORS restrictions. The Worker performs best-effort lookups against
+Tata 1mg's public drug/OTC sitemap index and PharmEasy's published
+prescription-medicine sitemap. The 1mg sitemap URL index is stored in Cloudflare
+D1 and refreshed by a scheduled Worker run; matched pages are fetched only to
+parse structured product facts. The Worker does not call either site's
+restricted `/search` or `/api` routes, and it does not return 1mg editorial
+descriptions, uses, dosage instructions, side effects, or health claims. Lookup
+coverage depends on the public sitemap and structured fields and is not
+guaranteed.
 
 For local development, start the Worker in one terminal:
 
@@ -132,8 +138,13 @@ Then start the app with `npm run dev`. The Worker allows localhost and the
 project's GitHub Pages origin by default; update
 `worker/wrangler.toml` if you use a different app origin.
 
-To deploy the Worker to your own Cloudflare account, authenticate with
-`npx wrangler login` and run:
+Before deploying, apply the D1 schema to the configured Cloudflare account:
+
+```bash
+npm run worker:migrate
+```
+
+Then authenticate with `npx wrangler login` and deploy:
 
 ```bash
 npm run worker:deploy
@@ -143,7 +154,9 @@ Set the returned Worker URL as the GitHub Actions repository variable
 `VITE_MEDICINE_LOOKUP_API` (Settings → Secrets and variables → Actions →
 Variables). The Pages workflow passes this variable into the frontend build.
 The Worker is deployed separately from the GitHub Pages app; it is not deployed
-automatically by the Pages workflow.
+automatically by the Pages workflow. The first complete 1mg sitemap indexing
+cycle can take several hours; subsequent scheduled cycles keep the URL index
+current.
 
 ### Building for Production
 

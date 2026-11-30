@@ -38,6 +38,7 @@ export interface OnlineMedicineData {
   rxNorm: RxNormConcept[];
   label?: OpenFdaLabel;
   pharmacy?: PharmacyMedicineRecord;
+  tata1mg?: Tata1mgMedicineRecord;
   sourceErrors: string[];
 }
 
@@ -51,14 +52,26 @@ export interface PharmacyMedicineRecord {
   sourceUrl: string;
 }
 
+export interface Tata1mgMedicineRecord {
+  name: string;
+  composition?: string;
+  manufacturer?: string;
+  brand?: string;
+  dosageForm?: string;
+  strength?: string;
+  prescriptionStatus?: string;
+  sourceUrl: string;
+}
+
 interface PharmacyLookupResponse {
   product: PharmacyMedicineRecord | null;
+  tata1mg?: Tata1mgMedicineRecord | null;
   sourceErrors: string[];
 }
 
 const RXNORM_API = 'https://rxnav.nlm.nih.gov/REST/drugs.json';
 const OPENFDA_API = 'https://api.fda.gov/drug/label.json';
-const CACHE_KEY = 'medicine-assistant-online-lookup-v2';
+const CACHE_KEY = 'medicine-assistant-online-lookup-v3';
 const CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 25;
 
@@ -99,7 +112,21 @@ function isPharmacyLookupResponse(value: unknown): value is PharmacyLookupRespon
   return (
     isRecord(value) &&
     (value.product === null || isPharmacyMedicineRecord(value.product)) &&
+    (value.tata1mg === undefined ||
+      value.tata1mg === null ||
+      isTata1mgMedicineRecord(value.tata1mg)) &&
     isStringArray(value.sourceErrors)
+  );
+}
+
+function isTata1mgMedicineRecord(value: unknown): value is Tata1mgMedicineRecord {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.sourceUrl === 'string' &&
+    ['composition', 'manufacturer', 'brand', 'dosageForm', 'strength', 'prescriptionStatus'].every(
+      (key) => value[key] === undefined || typeof value[key] === 'string'
+    )
   );
 }
 
@@ -107,6 +134,7 @@ function isOnlineMedicineData(value: unknown): value is OnlineMedicineData {
   if (!isRecord(value) || typeof value.name !== 'string') return false;
   if (!Array.isArray(value.rxNorm) || !isStringArray(value.sourceErrors)) return false;
   if (value.pharmacy !== undefined && !isPharmacyMedicineRecord(value.pharmacy)) return false;
+  if (value.tata1mg !== undefined && !isTata1mgMedicineRecord(value.tata1mg)) return false;
   if (
     !value.rxNorm.every(
       (item) =>
@@ -224,21 +252,28 @@ async function fetchOpenFda(name: string): Promise<OpenFdaLabel | undefined> {
   return data.results?.[0];
 }
 
-async function fetchPharmEasy(name: string): Promise<PharmacyLookupResponse | undefined> {
+async function fetchMedicineSources(
+  name: string,
+  includePharmEasy: boolean,
+  includeTata1mg: boolean
+): Promise<PharmacyLookupResponse | undefined> {
+  if (!includePharmEasy && !includeTata1mg) return undefined;
   const endpoint = import.meta.env.VITE_MEDICINE_LOOKUP_API;
   if (!endpoint) return undefined;
 
   const url = new URL('/lookup', endpoint);
   url.searchParams.set('name', name);
+  if (!includePharmEasy) url.searchParams.set('pharmeasy', 'false');
+  if (!includeTata1mg) url.searchParams.set('tata1mg', 'false');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`PharmEasy lookup failed (${response.status}).`);
+    if (!response.ok) throw new Error(`Medicine source lookup failed (${response.status}).`);
 
     const result: unknown = await response.json();
     if (!isPharmacyLookupResponse(result)) {
-      throw new Error('PharmEasy lookup returned an invalid response.');
+      throw new Error('The medicine source lookup returned an invalid response.');
     }
     return result;
   } finally {
@@ -248,7 +283,8 @@ async function fetchPharmEasy(name: string): Promise<PharmacyLookupResponse | un
 
 export async function lookupOnlineMedicine(
   name: string,
-  includePharmEasy = true
+  includePharmEasy = true,
+  includeTata1mg = true
 ): Promise<OnlineMedicineData> {
   const safeName = name.trim().slice(0, 80);
   if (!safeName) throw new Error('A medicine name is required for online lookup.');
@@ -256,31 +292,32 @@ export async function lookupOnlineMedicine(
   if (cached) return cached;
 
   const workerConfigured =
-    includePharmEasy && Boolean(import.meta.env.VITE_MEDICINE_LOOKUP_API);
-  const [pharmacyResult, rxNormResult, fdaResult] = await Promise.allSettled([
-    includePharmEasy ? fetchPharmEasy(safeName) : Promise.resolve(undefined),
+    Boolean(import.meta.env.VITE_MEDICINE_LOOKUP_API) &&
+    (includePharmEasy || includeTata1mg);
+  const [sourceResult, rxNormResult, fdaResult] = await Promise.allSettled([
+    fetchMedicineSources(safeName, includePharmEasy, includeTata1mg),
     fetchRxNorm(safeName),
     fetchOpenFda(safeName),
   ]);
-  const pharmacyResponse =
-    pharmacyResult.status === 'fulfilled' ? pharmacyResult.value : undefined;
-  const pharmacy = pharmacyResponse?.product ?? undefined;
+  const sourceResponse = sourceResult.status === 'fulfilled' ? sourceResult.value : undefined;
+  const pharmacy = sourceResponse?.product ?? undefined;
+  const tata1mg = sourceResponse?.tata1mg ?? undefined;
   const rxNorm = rxNormResult.status === 'fulfilled' ? rxNormResult.value : [];
   const label = fdaResult.status === 'fulfilled' ? fdaResult.value : undefined;
 
   if (
     rxNormResult.status === 'rejected' &&
     fdaResult.status === 'rejected' &&
-    (!workerConfigured || pharmacyResult.status === 'rejected')
+    (!workerConfigured || sourceResult.status === 'rejected')
   ) {
     throw new Error('Online medicine sources could not be reached.');
   }
 
   const sourceErrors: string[] = [];
-  if (pharmacyResult.status === 'rejected') {
-    sourceErrors.push(getErrorMessage(pharmacyResult.reason));
+  if (sourceResult.status === 'rejected') {
+    sourceErrors.push(getErrorMessage(sourceResult.reason));
   } else {
-    sourceErrors.push(...(pharmacyResponse?.sourceErrors ?? []));
+    sourceErrors.push(...(sourceResponse?.sourceErrors ?? []));
   }
   if (rxNormResult.status === 'rejected') {
     sourceErrors.push(getErrorMessage(rxNormResult.reason));
@@ -289,8 +326,8 @@ export async function lookupOnlineMedicine(
     sourceErrors.push(getErrorMessage(fdaResult.reason));
   }
 
-  const result = { name: safeName, rxNorm, label, pharmacy, sourceErrors };
-  if (sourceErrors.length === 0 && (rxNorm.length > 0 || label || pharmacy)) {
+  const result = { name: safeName, rxNorm, label, pharmacy, tata1mg, sourceErrors };
+  if (sourceErrors.length === 0 && (rxNorm.length > 0 || label || pharmacy || tata1mg)) {
     writeCachedLookup(result);
   }
   return result;

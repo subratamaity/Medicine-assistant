@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "worker:dev": "wrangler dev --config worker/wrangler.toml",
-    "worker:deploy": "wrangler deploy --config worker/wrangler.toml"
+    "worker:deploy": "wrangler deploy --config worker/wrangler.toml",
+    "worker:migrate": "wrangler d1 migrations apply medicine-assistant-lookup --remote --config worker/wrangler.toml",
+    "test:worker": "node --test worker/src/index.test.js"
   },
   "dependencies": {
     "@gutenye/ocr-browser": "^1.4.9",

@@ -4,6 +4,13 @@ const PHARMEASY_SITEMAP_HOST = 'pharmeasy.in';
 const MAX_SITEMAPS = 40;
 const MAX_SITEMAP_BYTES = 8 * 1024 * 1024;
 const MAX_PRODUCT_BYTES = 2 * 1024 * 1024;
+const TATA_1MG_SITEMAP = 'https://www.1mg.com/sitemap.xml';
+const TATA_1MG_HOST = 'www.1mg.com';
+const TATA_1MG_MAX_SITEMAPS = 150;
+const TATA_1MG_SHARDS_PER_CRON = 3;
+const TATA_1MG_SITEMAP_BYTES = 8 * 1024 * 1024;
+const TATA_1MG_PRODUCT_BYTES = 2 * 1024 * 1024;
+const TATA_1MG_INDEX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://subratamaity.github.io',
@@ -61,7 +68,15 @@ async function readLimitedText(response, maxBytes) {
   return text + decoder.decode();
 }
 
-async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes, useCache = true) {
+async function fetchSourceText(
+  sourceUrl,
+  origin,
+  ctx,
+  ttlSeconds,
+  maxBytes,
+  useCache = true,
+  sourceName = 'PharmEasy'
+) {
   const cache = caches.default;
   const cacheKey = cacheKeyFor(origin, sourceUrl);
   const cached = useCache ? await cache.match(cacheKey) : undefined;
@@ -77,7 +92,7 @@ async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes, use
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`PharmEasy returned HTTP ${response.status}.`);
+      throw new Error(`${sourceName} returned HTTP ${response.status}.`);
     }
     text = await readLimitedText(response, maxBytes);
   } finally {
@@ -102,6 +117,339 @@ async function fetchSourceText(sourceUrl, origin, ctx, ttlSeconds, maxBytes, use
 
 function normalizeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isTata1mgSitemap(value) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === TATA_1MG_HOST &&
+      !url.search &&
+      !url.hash &&
+      /^\/sitemap_(?:drugs|otc)_\d+\.xml$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTata1mgProductUrl(value) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === TATA_1MG_HOST &&
+      !url.search &&
+      !url.hash &&
+      /^\/(?:drugs|otc)\/[a-z0-9-]+$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function extractTata1mgSitemapUrls(xml) {
+  return [...xml.matchAll(/<loc>(.*?)<\/loc>/gs)]
+    .map((match) => match[1].trim().replace(/&amp;/g, '&'))
+    .filter(isTata1mgSitemap);
+}
+
+function extractTata1mgProductUrls(xml) {
+  return [
+    ...new Set(
+      [...xml.matchAll(/<loc>(.*?)<\/loc>/gs)]
+        .map((match) => match[1].trim().replace(/&amp;/g, '&'))
+        .filter(isTata1mgProductUrl)
+        .map((value) => new URL(value).href)
+    ),
+  ];
+}
+
+function normalizeTata1mgSlug(productUrl) {
+  const slug = new URL(productUrl).pathname.split('/').pop() ?? '';
+  return normalizeName(slug.replace(/(?:-?otc)?\d+$/i, '').replace(/-+$/, ''));
+}
+
+function matchesTata1mgName(name, candidate) {
+  const normalizedName = normalizeName(name);
+  if (normalizedName.length < 3) return false;
+
+  const tokens = candidate
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  let prefix = '';
+  for (const token of tokens) {
+    prefix += token;
+    if (prefix.length >= normalizedName.length) return prefix === normalizedName;
+  }
+  return false;
+}
+
+function tata1mgSlug(productUrl) {
+  const slug = new URL(productUrl).pathname.split('/').pop() ?? '';
+  return slug.replace(/(?:-?otc)?\d+$/i, '').replace(/-+$/, '');
+}
+
+async function getTata1mgSitemapQueue(db) {
+  const row = await db
+    .prepare('SELECT value FROM one_mg_index_state WHERE key = ?')
+    .bind('sitemap_queue')
+    .first();
+  let state;
+  try {
+    state = row?.value ? JSON.parse(row.value) : undefined;
+  } catch {
+    state = undefined;
+  }
+
+  if (
+    state &&
+    Array.isArray(state.urls) &&
+    state.urls.length > 0 &&
+    state.urls.every(isTata1mgSitemap) &&
+    Number.isInteger(state.nextIndex) &&
+    state.nextIndex >= 0 &&
+    state.nextIndex < state.urls.length &&
+    typeof state.fetchedAt === 'number' &&
+    Date.now() - state.fetchedAt < TATA_1MG_INDEX_MAX_AGE_MS
+  ) {
+    return state;
+  }
+
+  const sitemap = await fetchSourceText(
+    TATA_1MG_SITEMAP,
+    'https://www.1mg.com',
+    null,
+    0,
+    2 * 1024 * 1024,
+    false,
+    'Tata 1mg'
+  );
+  const sitemapUrls = extractTata1mgSitemapUrls(sitemap);
+  if (sitemapUrls.length === 0 || sitemapUrls.length > TATA_1MG_MAX_SITEMAPS) {
+    throw new Error('Tata 1mg sitemap index was empty or exceeded the lookup limit.');
+  }
+
+  const nextState = { urls: sitemapUrls, nextIndex: 0, fetchedAt: Date.now() };
+  await db
+    .prepare(
+      'INSERT INTO one_mg_index_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    )
+    .bind('sitemap_queue', JSON.stringify(nextState))
+    .run();
+  return nextState;
+}
+
+async function saveTata1mgProductUrls(db, sitemapUrl, productUrls) {
+  const indexedAt = Date.now();
+  const statements = [];
+  for (let offset = 0; offset < productUrls.length; offset += 20) {
+    const rows = productUrls.slice(offset, offset + 20);
+    const placeholders = rows.map(() => '(?, ?, ?, ?)').join(', ');
+    const values = rows.flatMap((url) => [
+      url,
+      normalizeTata1mgSlug(url),
+      sitemapUrl,
+      indexedAt,
+    ]);
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO one_mg_product_urls (url, normalized_slug, sitemap_url, indexed_at) VALUES ${placeholders} ON CONFLICT(url) DO UPDATE SET normalized_slug = excluded.normalized_slug, sitemap_url = excluded.sitemap_url, indexed_at = excluded.indexed_at`
+        )
+        .bind(...values)
+    );
+  }
+
+  for (let offset = 0; offset < statements.length; offset += 1000) {
+    await db.batch(statements.slice(offset, offset + 1000));
+  }
+  await db
+    .prepare('DELETE FROM one_mg_product_urls WHERE sitemap_url = ? AND indexed_at < ?')
+    .bind(sitemapUrl, indexedAt)
+    .run();
+}
+
+async function indexTata1mgSitemaps(env) {
+  if (!env.MEDICINE_DB) {
+    throw new Error('The MEDICINE_DB D1 binding is not configured.');
+  }
+
+  const db = env.MEDICINE_DB;
+  const state = await getTata1mgSitemapQueue(db);
+  for (let count = 0; count < TATA_1MG_SHARDS_PER_CRON; count += 1) {
+    const sitemapUrl = state.urls[state.nextIndex];
+    const xml = await fetchSourceText(
+      sitemapUrl,
+      'https://www.1mg.com',
+      null,
+      0,
+      TATA_1MG_SITEMAP_BYTES,
+      false,
+      'Tata 1mg'
+    );
+    await saveTata1mgProductUrls(db, sitemapUrl, extractTata1mgProductUrls(xml));
+
+    state.nextIndex = (state.nextIndex + 1) % state.urls.length;
+    if (state.nextIndex === 0) state.completedAt = Date.now();
+    await db
+      .prepare(
+        'INSERT INTO one_mg_index_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+      )
+      .bind('sitemap_queue', JSON.stringify(state))
+      .run();
+  }
+}
+
+function findStructuredProduct(value, depth = 0) {
+  if (depth > 8 || value === null || typeof value !== 'object') return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findStructuredProduct(item, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  const type = Array.isArray(value['@type']) ? value['@type'] : [value['@type']];
+  if (type.includes('Drug') || type.includes('Product')) return value;
+  return findStructuredProduct(value['@graph'], depth + 1);
+}
+
+function structuredName(value) {
+  return typeof value === 'string' ? decodeJsonText(value) : undefined;
+}
+
+function structuredOrganization(value) {
+  if (typeof value === 'string') return decodeJsonText(value);
+  return decodeJsonText(value?.legalName ?? value?.name);
+}
+
+function parseTata1mgProductPage(html, sourceUrl) {
+  const scripts = html.matchAll(
+    /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const match of scripts) {
+    try {
+      const product = findStructuredProduct(JSON.parse(match[1]));
+      if (!product) continue;
+
+      const name = structuredName(product.name);
+      if (!name) continue;
+      const brand = structuredOrganization(product.brand);
+      const marketer = structuredOrganization(product.marketer ?? product.manufacturer);
+      const prescription = normalizeName(structuredName(product.prescriptionStatus) ?? '');
+      const pathIsOtc = new URL(sourceUrl).pathname.startsWith('/otc/');
+      const prescriptionStatus = ['prescription', 'prescriptiononly'].includes(prescription)
+        ? 'Rx'
+        : prescription.includes('otc') || prescription.includes('nonprescription') || pathIsOtc
+          ? 'OTC'
+          : undefined;
+      const strength = Array.isArray(product.availableStrength)
+        ? product.availableStrength
+            .map((item) =>
+              [structuredName(item?.strengthValue), structuredName(item?.strengthUnit)]
+                .filter(Boolean)
+                .join(' ')
+            )
+            .filter(Boolean)
+            .join(', ')
+        : undefined;
+
+      return {
+        name,
+        composition: structuredName(product.activeIngredient),
+        manufacturer: marketer,
+        brand,
+        dosageForm: structuredName(product.dosageForm),
+        strength: strength || structuredName(product.drugUnit),
+        prescriptionStatus,
+        sourceUrl,
+      };
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+export {
+  extractTata1mgProductUrls,
+  extractTata1mgSitemapUrls,
+  isTata1mgProductUrl,
+  matchesTata1mgName,
+  parseTata1mgProductPage,
+};
+
+async function lookupTata1mg(name, env, ctx) {
+  if (!env.MEDICINE_DB) {
+    return {
+      product: null,
+      sourceErrors: ['Tata 1mg lookup is not configured yet.'],
+    };
+  }
+
+  const normalizedName = normalizeName(name);
+  if (normalizedName.length < 3) return { product: null, sourceErrors: [] };
+
+  const { results = [] } = await env.MEDICINE_DB
+    .prepare(
+      'SELECT url FROM one_mg_product_urls WHERE normalized_slug LIKE ? ORDER BY LENGTH(normalized_slug), normalized_slug LIMIT 40'
+    )
+    .bind(`${normalizedName}%`)
+    .all();
+
+  const sourceErrors = [];
+  const pageResults = await Promise.allSettled(
+    results
+      .filter(
+        (row) =>
+          isTata1mgProductUrl(row.url) &&
+          matchesTata1mgName(name, tata1mgSlug(row.url))
+      )
+      .slice(0, 3)
+      .map(async (row) => {
+        const html = await fetchSourceText(
+          row.url,
+          'https://www.1mg.com',
+          ctx,
+          0,
+          TATA_1MG_PRODUCT_BYTES,
+          false,
+          'Tata 1mg'
+        );
+        return parseTata1mgProductPage(html, row.url);
+      })
+  );
+  for (const result of pageResults) {
+    if (result.status === 'rejected') {
+      console.warn('Could not read a Tata 1mg product page.', result.reason);
+      sourceErrors.push('A matching Tata 1mg product page could not be read.');
+    } else if (
+      result.value &&
+      matchesTata1mgName(name, result.value.name)
+    ) {
+      return { product: result.value, sourceErrors };
+    }
+  }
+
+  if (sourceErrors.length === 0) {
+    const stateRow = await env.MEDICINE_DB
+      .prepare('SELECT value FROM one_mg_index_state WHERE key = ?')
+      .bind('sitemap_queue')
+      .first();
+    try {
+      const state = stateRow?.value ? JSON.parse(stateRow.value) : undefined;
+      if (!state?.completedAt) {
+        sourceErrors.push('Tata 1mg sitemap index is still being populated.');
+      }
+    } catch {
+      sourceErrors.push('Tata 1mg sitemap index is still being populated.');
+    }
+  }
+  return { product: null, sourceErrors };
 }
 
 function matchesProductSlug(name, productUrl) {
@@ -313,7 +661,89 @@ async function lookupCachedPharmEasy(name, origin, ctx) {
   }
 }
 
+async function lookupCachedSources(
+  name,
+  includePharmEasy,
+  includeTata1mg,
+  origin,
+  env,
+  ctx
+) {
+  const cacheKey = cacheKeyFor(
+    origin,
+    `lookup:v3:${normalizeName(name)}:${includePharmEasy ? 'pharmeasy' : 'no-pharmeasy'}:${includeTata1mg ? '1mg' : 'no-1mg'}`
+  );
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached.json();
+
+  const lookupKey = `${normalizeName(name)}:${includePharmEasy}:${includeTata1mg}`;
+  const pending = inFlightLookups.get(lookupKey);
+  if (pending) return pending;
+
+  const lookup = (async () => {
+    const [pharmEasyOutcome, tata1mgOutcome] = await Promise.allSettled([
+      includePharmEasy
+        ? lookupCachedPharmEasy(name, origin, ctx)
+        : Promise.resolve({ product: null, sourceErrors: [] }),
+      includeTata1mg
+        ? lookupTata1mg(name, env, ctx)
+        : Promise.resolve({ product: null, sourceErrors: [] }),
+    ]);
+    const pharmEasyResult =
+      pharmEasyOutcome.status === 'fulfilled'
+        ? pharmEasyOutcome.value
+        : { product: null, sourceErrors: ['PharmEasy lookup is temporarily unavailable.'] };
+    const tata1mgResult =
+      tata1mgOutcome.status === 'fulfilled'
+        ? tata1mgOutcome.value
+        : { product: null, sourceErrors: ['Tata 1mg lookup is temporarily unavailable.'] };
+    if (pharmEasyOutcome.status === 'rejected') {
+      console.warn('PharmEasy lookup failed.', pharmEasyOutcome.reason);
+    }
+    if (tata1mgOutcome.status === 'rejected') {
+      console.warn('Tata 1mg lookup failed.', tata1mgOutcome.reason);
+    }
+    return {
+      product: pharmEasyResult.product,
+      tata1mg: tata1mgResult.product,
+      sourceErrors: [...pharmEasyResult.sourceErrors, ...tata1mgResult.sourceErrors],
+    };
+  })();
+  inFlightLookups.set(lookupKey, lookup);
+  try {
+    const result = await lookup;
+    const indexWarming = result.sourceErrors.some((error) =>
+      error.includes('sitemap index is still being populated')
+    );
+    const cachedResponse = new Response(JSON.stringify(result), {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': `public, max-age=${
+          indexWarming ? 30 : result.product || result.tata1mg ? 6 * 60 * 60 : 60 * 60
+        }`,
+      },
+    });
+    ctx.waitUntil(
+      cache.put(cacheKey, cachedResponse).catch((error) => {
+        console.warn('Could not cache a medicine source lookup result.', error);
+      })
+    );
+    return result;
+  } finally {
+    inFlightLookups.delete(lookupKey);
+  }
+}
+
 export default {
+  async scheduled(_controller, env) {
+    try {
+      await indexTata1mgSitemaps(env);
+    } catch (error) {
+      console.error('Tata 1mg sitemap indexing failed.', error);
+    }
+  },
+
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin');
     if (origin && !allowedOrigins(env).includes(origin)) {
@@ -333,7 +763,10 @@ export default {
 
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return jsonResponse(request, env, { ok: true });
+      return jsonResponse(request, env, {
+        ok: true,
+        tata1mgIndexConfigured: Boolean(env.MEDICINE_DB),
+      });
     }
     if (request.method !== 'GET' || url.pathname !== '/lookup') {
       return jsonResponse(request, env, { error: 'Not found.' }, 404);
@@ -345,16 +778,26 @@ export default {
     }
 
     try {
-      const result = await lookupCachedPharmEasy(name, new URL(request.url).origin, ctx);
+      const includePharmEasy = url.searchParams.get('pharmeasy') !== 'false';
+      const includeTata1mg = url.searchParams.get('tata1mg') !== 'false';
+      const result = await lookupCachedSources(
+        name,
+        includePharmEasy,
+        includeTata1mg,
+        new URL(request.url).origin,
+        env,
+        ctx
+      );
       return jsonResponse(request, env, result);
     } catch (error) {
-      console.error('PharmEasy lookup failed.', error);
+      console.error('Online medicine lookup failed.', error);
       return jsonResponse(
         request,
         env,
         {
           product: null,
-          sourceErrors: ['PharmEasy lookup is temporarily unavailable.'],
+          tata1mg: null,
+          sourceErrors: ['Online medicine lookup is temporarily unavailable.'],
         }
       );
     }

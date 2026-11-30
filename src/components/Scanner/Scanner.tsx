@@ -30,7 +30,12 @@ interface CandidateLookup {
 }
 
 function hasOnlineRecord(data: OnlineMedicineData): boolean {
-  return data.pharmacy !== undefined || data.rxNorm.length > 0 || data.label !== undefined;
+  return (
+    data.tata1mg !== undefined ||
+    data.pharmacy !== undefined ||
+    data.rxNorm.length > 0 ||
+    data.label !== undefined
+  );
 }
 
 function localMedicineDetails(match: MedicineMatch, language: Language): MedicineDetailsData {
@@ -53,10 +58,12 @@ function onlineMedicineDetails(
 ): MedicineDetailsData {
   const { data } = lookup;
   const label = data.label;
+  const tata1mg = data.tata1mg;
   const pharmacy = data.pharmacy;
   const productTypes = label?.openfda?.product_type ?? [];
   const productType = productTypes.map((value) => value.toUpperCase()).join(' ');
   const prescriptionStatus =
+    tata1mg?.prescriptionStatus ??
     pharmacy?.prescriptionStatus ??
     (productType.includes('PRESCRIPTION')
       ? 'Rx'
@@ -64,6 +71,7 @@ function onlineMedicineDetails(
         ? 'OTC'
         : undefined);
   const sources = [
+    tata1mg && { name: 'Tata 1mg', url: tata1mg.sourceUrl },
     pharmacy && { name: 'PharmEasy', url: pharmacy.sourceUrl },
     label && {
       name: 'openFDA',
@@ -77,6 +85,7 @@ function onlineMedicineDetails(
 
   return {
     composition:
+      tata1mg?.composition ??
       pharmacy?.composition ??
       firstValue(label?.active_ingredient) ??
       firstValue(label?.openfda?.generic_name) ??
@@ -93,6 +102,7 @@ function onlineMedicineDetails(
       .join('\n\n'),
     storage: firstValue(label?.storage_and_handling),
     manufacturer:
+      tata1mg?.manufacturer ??
       pharmacy?.manufacturer ?? firstValue(label?.openfda?.manufacturer_name),
     prescriptionStatus,
     sources,
@@ -123,6 +133,9 @@ export function Scanner({ language, onBack }: ScannerProps) {
         ({ kind, pharmacyLookup }) =>
           pharmacyLookup !== false && (kind === 'brand' || kind === 'combination')
       ) ?? (queryCandidates[0]?.pharmacyLookup === false ? undefined : queryCandidates[0]);
+    const tata1mgCandidate =
+      queryCandidates.find(({ kind }) => kind === 'brand' || kind === 'combination') ??
+      queryCandidates[0];
     setLookupStatus('loading');
     setSelectedOnline(null);
     setLookupError('');
@@ -132,7 +145,8 @@ export function Scanner({ language, onBack }: ScannerProps) {
         candidate,
         data: await lookupOnlineMedicine(
           candidate.name,
-          candidate === pharmacyCandidate && candidate.pharmacyLookup !== false
+          candidate === pharmacyCandidate && candidate.pharmacyLookup !== false,
+          candidate === tata1mgCandidate
         ),
       }))
     ).then((results) => {
@@ -352,7 +366,11 @@ export function Scanner({ language, onBack }: ScannerProps) {
                     )}
                     <MedicineDetails
                       t={t}
-                      name={selectedOnline.data.pharmacy?.name ?? candidateName}
+                      name={
+                        selectedOnline.data.tata1mg?.name ??
+                        selectedOnline.data.pharmacy?.name ??
+                        candidateName
+                      }
                       data={onlineDetails}
                       warning={t.productMatchWarning}
                     />
