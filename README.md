@@ -1,0 +1,281 @@
+# 🏥 Medicine Assistant - Multilingual PWA
+
+**AI-Powered Medicine Assistant** is a free, open-source Progressive Web App that helps users identify, understand, and manage medicines with multilingual support (English, Hindi, Bengali).
+
+## ✨ Features
+
+- 📱 **Progressive Web App** - Works on desktop, tablet, and mobile
+- 🌍 **Multilingual Support** - English, Hindi, Bengali
+- 📸 **Camera-Based Scanning** - Scan medicine strips and packaging (Phase 2)
+- 🔍 **OCR Text Extraction** - Tesseract.js-powered OCR (Phase 2)
+- 🔊 **Voice Assistance** - Text-to-speech in multiple languages (Phase 4)
+- 💾 **Offline Storage** - IndexedDB-based local medicine records (Phase 4)
+- 🎯 **Elderly-Friendly UI** - Large buttons, simple navigation, high contrast
+- 💰 **Completely Free** - No paid APIs, no subscriptions, no hidden costs
+- 🔒 **Privacy-First** - All data stored locally, no tracking
+
+OCR runs on the device and currently reads English text. Scans are processed at
+higher resolution and checked against both the original and a contrast-enhanced
+image, but glare, blur, small print, and reflective foil can still cause errors.
+Always verify the medicine name and strength against the package.
+
+## 📋 Project Structure
+
+```
+Medicine-Assistant/
+├── src/
+│   ├── components/
+│   │   └── Home/
+│   │       ├── Home.tsx           # Main home screen
+│   │       └── LanguageSelector.tsx
+│   ├── services/                  # (Coming in future phases)
+│   │   ├── ocrService.ts
+│   │   ├── medicineService.ts
+│   │   ├── storageService.ts
+│   │   └── voiceService.ts
+│   ├── data/
+│   │   └── medicineCatalogue.ts   # Medicine database
+│   ├── i18n/
+│   │   ├── en.ts                  # English translations
+│   │   ├── hi.ts                  # Hindi translations
+│   │   ├── bn.ts                  # Bengali translations
+│   │   └── i18nService.ts
+│   ├── styles/
+│   │   └── globals.css
+│   ├── App.tsx                    # Main app component
+│   └── main.tsx                   # React entry point
+├── public/
+│   ├── manifest.json              # PWA manifest
+│   └── icons/                     # App icons
+├── index.html                     # HTML entry point
+├── vite.config.ts                 # Vite configuration
+├── tsconfig.json                  # TypeScript config
+├── tailwind.config.js             # Tailwind CSS config
+└── package.json
+```
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- **Node.js** 16+ (Download from https://nodejs.org/)
+- **npm** (Comes with Node.js)
+- **Git** (For version control)
+- A modern web browser (Chrome, Firefox, Safari, Edge)
+
+### Installation
+
+1. **Navigate to the project directory:**
+
+```bash
+cd "C:\Users\SM00968919\Documents\mongo-ai-tool\AL ML\Medicine-Assistant"
+```
+
+2. **Install dependencies:**
+
+```bash
+npm install
+```
+
+This will install:
+- `react` and `react-dom` - UI framework
+- `vite` - Build tool
+- `tailwindcss` - Styling
+- `vite-plugin-pwa` - PWA support
+- `tesseract.js` - OCR (Phase 2)
+- TypeScript tools and development dependencies
+
+### Running Development Server
+
+```bash
+npm run dev
+```
+
+The application will:
+- Start on `http://localhost:5173`
+- Automatically open in your default browser
+- Hot-reload when you save files
+
+### Building for Production
+
+```bash
+npm run build
+```
+
+This creates an optimized production build in the `dist/` folder.
+
+### Preview Production Build
+
+```bash
+npm run preview
+```
+
+This serves the production build locally to verify it works correctly.
+
+## 🧪 Testing Phase 1
+
+After running `npm run dev`, you should see:
+
+1. **Home Screen**
+   - Title: "Medicine Assistant" (centered, large)
+   - Description text below title
+   
+2. **Language Selector**
+   - Three buttons: English, हिंदी, বাংলা
+   - Click any button to change the entire interface
+
+3. **Instructions**
+   - Text about pointing camera at medicine
+   - Changes based on selected language
+
+4. **Main Action Buttons**
+   - 📷 Scan Medicine (large, blue)
+   - 💊 My Medicines (medium-blue)
+   - Both buttons are touchable and accessible
+
+5. **Safety Warning**
+   - Yellow warning box at bottom
+   - Safety notes and disclaimer
+
+6. **Responsive Design**
+   - Try resizing browser window
+   - Try on mobile device (use DevTools Ctrl+Shift+M)
+   - Interface should adapt smoothly
+
+### Manual Testing Checklist
+
+- [ ] Home page loads without errors
+- [ ] All three languages work (English, Hindi, Bengali)
+- [ ] Language choice persists after refresh (F5)
+- [ ] All buttons are clickable
+- [ ] Text is large and readable
+- [ ] High contrast between text and background
+- [ ] Works on desktop, tablet, and mobile viewports
+- [ ] No console errors (F12 → Console tab)
+
+## 📱 Browser DevTools Testing
+
+Press `F12` to open DevTools, then:
+
+1. **Console Tab** - Should show no errors
+2. **Device Toolbar** - Click Ctrl+Shift+M to test mobile view
+3. **Responsive** - Test various screen sizes (320px, 768px, 1024px)
+4. **Network** - Check no network errors occur
+
+## 🛠️ Technology Stack
+
+### Frontend
+- **React.js 18** - UI framework
+- **TypeScript** - Type-safe JavaScript
+- **Vite** - Next-gen build tool (10x faster than Create React App)
+- **Tailwind CSS** - Utility-first CSS framework
+
+### PWA
+- **vite-plugin-pwa** - PWA support
+- **Service Worker** - Offline support (Phase 5)
+- **Web App Manifest** - Install support
+
+### Styling
+- **Tailwind CSS** - 7KB of utility classes
+- **PostCSS** - CSS processing
+
+### Planned for Future Phases
+- **Tesseract.js** - Client-side OCR (Phase 2)
+- **IndexedDB** - Local storage (Phase 4)
+- **Web Speech API** - Text-to-speech (Phase 4)
+
+## 📊 Free Services Verification
+
+| Service | FREE Tier | Used For | Alternative |
+|---------|-----------|----------|-------------|
+| Node.js | ✅ Yes | Development | - |
+| npm | ✅ Yes | Package manager | - |
+| Vite | ✅ Yes | Build tool | Webpack, Parcel |
+| React | ✅ Yes | UI framework | Vue, Angular |
+| Tailwind | ✅ Yes | CSS | Bootstrap |
+| Tesseract.js | ✅ Yes | OCR | paddle-js |
+| Cloudflare Pages | ✅ Yes (Free tier) | Hosting | Vercel, Netlify |
+| GitHub | ✅ Yes (Public) | Repository | GitLab, Gitea |
+| Browser APIs | ✅ Yes | Camera, Storage, TTS | - |
+
+**Total Initial Cost: ₹0** ✅
+
+## 📝 Development Phases
+
+### ✅ Phase 1: Setup & Home Screen (done)
+- React + Vite + TypeScript setup
+- Home screen UI
+- Language selector
+- Responsive design
+
+### ✅ Phase 2: Medicine Scanner (done)
+- Live camera capture (`getUserMedia`) and image upload
+- Tesseract.js OCR running in the browser (English text)
+- Editable extracted text for user confirmation
+- Tesseract's worker, core and English language data are hosted locally in `public/tesseract` (about 15 MB), so scanning needs no CDN or internet. If you upgrade `tesseract.js`, re-copy `worker.min.js` and the `tesseract-core*-lstm.wasm.js` files from `node_modules`.
+
+### ✅ Phase 3: Catalogue & Medicine Matching (done)
+- Demo catalogue of 7 common medicines in `src/data/medicineCatalogue.ts` (English, Hindi, Bengali; no dosage instructions)
+- Matching in `src/services/medicineService.ts`: whole-word generic-name match, exact multi-word brand aliases, small OCR-typo tolerance, and strength check
+- Montelukast 4 mg includes the “Montair” brand alias; the “Montair LC” label is explicitly excluded to avoid mapping a different product. A different detected strength triggers a warning and blocks saving.
+- Montelukast uses and safety text are a brief educational summary based on [MedlinePlus](https://medlineplus.gov/druginfo/meds/a600014.html) and the [FDA boxed warning](https://www.fda.gov/drugs/drug-safety-communications/fda-requires-boxed-warning-about-serious-mental-health-side-effects-asthma-and-allergy-drug). Have a pharmacist and native speakers verify the entry and translations before real-world use.
+- Results are always "possible matches", never "confirmed". A different strength on the pack triggers a warning, and no match shows an uncertainty message
+- **The catalogue text is demonstration data and the Hindi/Bengali wording is unreviewed. Have a pharmacist/doctor and native speakers verify it before any real use.**
+- To add a medicine, add one entry to `medicineCatalogue` (one strength per entry); leave `manufacturer` empty unless verified
+
+### ✅ Phase 4: Voice & Storage (CURRENT)
+- Read aloud with the browser's built-in Speech Synthesis (`src/services/voiceService.ts`). It uses a voice matching the selected language (en-IN/hi-IN/bn-IN, falling back to any voice of that language). If none is installed it shows a message instead of reading in the wrong accent.
+- **Free-tier limitation:** voices come from the user's device. Hindi and especially Bengali voices may be missing on some phones/PCs (they usually need installing in the OS language/voice settings).
+- Saved medicines live in IndexedDB (`src/services/storageService.ts`), on the user's device only. Only the catalogue id (and an optional photo, resized to 800px) is stored, so text always shows in the current language.
+- Saving is blocked when the strength on the pack differs from the catalogue entry. Photos are saved only if the user ticks the box.
+
+### ✅ Phase 5: PWA Conversion (done)
+- Vite PWA generates a service worker and web app manifest for production builds
+- The app shell and locally hosted Tesseract worker, OCR core, and English language data are precached, enabling OCR offline after an initial online load
+- Offline-ready, install, and update notices are integrated into the interface
+- The `Scan Medicine` manifest shortcut opens the scanner
+- Install behavior still needs verification on target browsers and devices
+
+### Phase 6: Deployment
+- GitHub repository setup is prepared
+- GitHub Pages deployment workflow is prepared in `.github/workflows/deploy-pages.yml`
+- Testing & verification
+- Pushing `main` to GitHub triggers build and deployment
+
+## 🔐 Safety & Disclaimers
+
+**This application is NOT for medical diagnosis or treatment.**
+
+- Never identify medicines by color or shape alone
+- Always consult a pharmacist or doctor
+- This is an educational tool only
+- Never use this for self-diagnosis
+- Always verify with professional medical advice
+
+## 📄 License
+
+This project is provided as-is for educational purposes. No specific license is applied yet.
+
+## 🤝 Contributing
+
+This is a personal learning project. Improvements and suggestions are welcome through GitHub Issues.
+
+## 📞 Support
+
+For issues, questions, or feedback:
+1. Check this README
+2. Review browser console (F12)
+3. Check network tab for errors
+4. Verify dependencies are installed (`npm install`)
+
+## 🎯 Next Steps
+
+1. **Verify Phase 1 works** - Run `npm run dev` and test manually
+2. **Commit to Git** - Save your progress
+3. **Proceed to Phase 2** - Start implementing camera scanning
+
+---
+
+**Made with ❤️ for accessible healthcare information**
+
+v0.1.0 • Phase 1 Complete
