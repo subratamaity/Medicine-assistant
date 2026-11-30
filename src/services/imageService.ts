@@ -1,22 +1,64 @@
 /**
+ * Decodes browser image formats with a fallback for browsers that do not
+ * support createImageBitmap (including some HEIC handling paths).
+ */
+async function decodeImage(source: Blob): Promise<{
+  width: number;
+  height: number;
+  draw: (context: CanvasRenderingContext2D, width: number, height: number) => void;
+  close: () => void;
+}> {
+  try {
+    const bitmap = await createImageBitmap(source);
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      draw: (context, width, height) => context.drawImage(bitmap, 0, 0, width, height),
+      close: () => bitmap.close(),
+    };
+  } catch {
+    const url = URL.createObjectURL(source);
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const element = new Image();
+        element.onload = () => resolve(element);
+        element.onerror = () => reject(new Error('The photo format could not be decoded.'));
+        element.src = url;
+      });
+      return {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        draw: (context, width, height) => context.drawImage(image, 0, 0, width, height),
+        close: () => URL.revokeObjectURL(url),
+      };
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+  }
+}
+
+/**
  * Shrinks an image so its longest side is at most `maxSide` pixels.
  * Returns the original blob if it is already small enough, or if the browser
  * cannot decode the format (e.g. HEIC) so callers can still try to use it.
  */
 export async function resizeImage(source: Blob, maxSide: number): Promise<Blob> {
   try {
-    const bitmap = await createImageBitmap(source);
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const image = await decodeImage(source);
+    const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
     if (scale === 1) {
-      bitmap.close();
+      image.close();
       return source;
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image processing is unavailable in this browser.');
+    image.draw(context, canvas.width, canvas.height);
+    image.close();
 
     return await new Promise((resolve, reject) => {
       canvas.toBlob(
@@ -52,20 +94,20 @@ function findPercentile(histogram: Uint32Array, target: number): number {
 export async function createOcrImageVariants(
   source: Blob,
   maxSide: number
-): Promise<{ original: Blob; enhanced: Blob }> {
-  const bitmap = await createImageBitmap(source);
-  const scale = Math.min(1.5, maxSide / Math.max(bitmap.width, bitmap.height));
+): Promise<{ original: Blob; enhanced: Blob; threshold: Blob }> {
+  const decoded = await decodeImage(source);
+  const scale = Math.min(1.5, maxSide / Math.max(decoded.width, decoded.height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.width = Math.max(1, Math.round(decoded.width * scale));
+  canvas.height = Math.max(1, Math.round(decoded.height * scale));
 
   let context: CanvasRenderingContext2D | null = null;
   try {
     context = canvas.getContext('2d');
     if (!context) throw new Error('Image processing is unavailable in this browser.');
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    decoded.draw(context, canvas.width, canvas.height);
   } finally {
-    bitmap.close();
+    decoded.close();
   }
 
   if (!context) throw new Error('Image processing is unavailable in this browser.');
@@ -97,5 +139,19 @@ export async function createOcrImageVariants(
 
   context.putImageData(image, 0, 0);
   const enhanced = await canvasToBlob(canvas, 'image/jpeg', 0.95);
-  return { original, enhanced };
+
+  for (let index = 0; index < image.data.length; index += 4) {
+    const gray = Math.round(
+      image.data[index] * 0.299 +
+      image.data[index + 1] * 0.587 +
+      image.data[index + 2] * 0.114
+    );
+    const value = gray >= 170 ? 255 : 0;
+    image.data[index] = value;
+    image.data[index + 1] = value;
+    image.data[index + 2] = value;
+  }
+  context.putImageData(image, 0, 0);
+  const threshold = await canvasToBlob(canvas, 'image/png', 1);
+  return { original, enhanced, threshold };
 }
