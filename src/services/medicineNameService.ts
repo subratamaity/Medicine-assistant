@@ -9,6 +9,7 @@ export interface MedicineNameCandidate {
 
 const KNOWN_BRANDS = [
   { name: 'PAN-D', aliases: ['PAN-D', 'PAN D', 'PAND'] },
+  { name: 'Folcovit Distab', aliases: ['FOLCOVIT DISTAB', 'FOLCOVITDISTAB', 'FOLCOVIT'] },
   { name: 'DOLO 650', aliases: ['DOLO 650', 'DOLO650', 'DOLO-650'] },
   { name: 'AZITHRAL 500', aliases: ['AZITHRAL 500', 'AZITHRAL500'] },
   { name: 'AUGMENTIN 625', aliases: ['AUGMENTIN 625', 'AUGMENTIN625'] },
