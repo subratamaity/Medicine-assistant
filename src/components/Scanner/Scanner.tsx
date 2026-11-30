@@ -119,8 +119,10 @@ export function Scanner({ language, onBack }: ScannerProps) {
     const requestId = ++lookupRequestRef.current;
     const queryCandidates = medicineCandidates.slice(0, 5);
     const pharmacyCandidate =
-      queryCandidates.find(({ kind }) => kind === 'brand' || kind === 'combination') ??
-      queryCandidates[0];
+      queryCandidates.find(
+        ({ kind, pharmacyLookup }) =>
+          pharmacyLookup !== false && (kind === 'brand' || kind === 'combination')
+      ) ?? (queryCandidates[0]?.pharmacyLookup === false ? undefined : queryCandidates[0]);
     setLookupStatus('loading');
     setSelectedOnline(null);
     setLookupError('');
@@ -130,7 +132,7 @@ export function Scanner({ language, onBack }: ScannerProps) {
         candidate,
         data: await lookupOnlineMedicine(
           candidate.name,
-          candidate === pharmacyCandidate
+          candidate === pharmacyCandidate && candidate.pharmacyLookup !== false
         ),
       }))
     ).then((results) => {

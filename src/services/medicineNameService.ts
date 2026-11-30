@@ -5,11 +5,20 @@ export interface MedicineNameCandidate {
   name: string;
   kind: 'brand' | 'ingredient' | 'combination';
   score: number;
+  pharmacyLookup?: boolean;
 }
 
-const KNOWN_BRANDS = [
+const KNOWN_BRANDS: Array<{
+  name: string;
+  aliases: string[];
+  pharmacyLookup?: boolean;
+}> = [
   { name: 'PAN-D', aliases: ['PAN-D', 'PAN D', 'PAND'] },
-  { name: 'Folcovit Distab', aliases: ['FOLCOVIT DISTAB', 'FOLCOVITDISTAB', 'FOLCOVIT'] },
+  {
+    name: 'Folcovit Distab',
+    aliases: ['FOLCOVIT DISTAB', 'FOLCOVITDISTAB', 'FOLCOVIT'],
+    pharmacyLookup: false,
+  },
   { name: 'DOLO 650', aliases: ['DOLO 650', 'DOLO650', 'DOLO-650'] },
   { name: 'AZITHRAL 500', aliases: ['AZITHRAL 500', 'AZITHRAL500'] },
   { name: 'AUGMENTIN 625', aliases: ['AUGMENTIN 625', 'AUGMENTIN625'] },
@@ -87,7 +96,12 @@ export function extractMedicineCandidates(ocrTexts: string[]): MedicineNameCandi
       ...brand.aliases.map((alias) => bestFragmentScore(tokens, alias))
     );
     if (score >= 0.78) {
-      candidates.set(brand.name, { name: brand.name, kind: 'brand', score });
+      candidates.set(brand.name, {
+        name: brand.name,
+        kind: 'brand',
+        score,
+        pharmacyLookup: brand.pharmacyLookup,
+      });
     }
   }
 
